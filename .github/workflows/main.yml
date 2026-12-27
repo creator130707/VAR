@@ -84,7 +84,10 @@ jobs:
               raise SystemExit("Ungueltige Signaturdaten.")
           print("::add-mask::" + password, flush=True)
           path = pathlib.Path(os.environ["RUNNER_TEMP"]) / "iptv-signing.p12"
-          path.write_bytes(base64.b64decode(key["keystore"], validate=True))
+          keystore = key["keystore"]
+          if isinstance(keystore, list):
+              keystore = "".join(keystore)
+          path.write_bytes(base64.b64decode(keystore, validate=True))
           path.chmod(0o600)
           with open(os.environ["GITHUB_ENV"], "a") as f:
               f.write(f"IPTV_KEYSTORE_PATH={path}\nIPTV_KEYSTORE_PASSWORD={password}\nIPTV_KEY_ALIAS={alias}\nIPTV_KEY_PASSWORD={password}\n")
