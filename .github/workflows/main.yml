@@ -1,4 +1,3 @@
-
 name: Build VAR Player APK
 
 "on":
@@ -36,8 +35,6 @@ jobs:
             exit 1
           fi
 
-          echo "SDK Manager gefunden: $SDKMANAGER"
-
           yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses || true
 
           "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --install \
@@ -59,8 +56,6 @@ jobs:
             exit 1
           fi
 
-          echo "ZIP gefunden: $ZIP_FILE"
-
           mkdir -p source
           unzip -q "$ZIP_FILE" -d source
 
@@ -75,6 +70,40 @@ jobs:
 
           echo "Projektordner: $PROJECT_DIR"
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+      - name: Java und Kotlin Version angleichen
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          p = Path(os.environ["PROJECT_DIR"]) / "app" / "build.gradle.kts"
+
+          if not p.exists():
+              raise Exception(f"Gradle-Datei nicht gefunden: {p}")
+
+          s = p.read_text()
+
+          block = """compileOptions {
+              sourceCompatibility = JavaVersion.VERSION_17
+              targetCompatibility = JavaVersion.VERSION_17
+          }"""
+
+          pattern = r'compileOptions\s*\{[^{}]*\}'
+
+          if re.search(pattern, s, re.S):
+              s = re.sub(pattern, block, s, count=1, flags=re.S)
+          else:
+              match = re.search(r'\bandroid\s*\{', s)
+              if not match:
+                  raise Exception("android-Block nicht gefunden")
+              s = s[:match.end()] + "\n    " + block + "\n" + s[match.end():]
+
+          p.write_text(s)
+          print("Java-Zielversion auf 17 gesetzt.")
+
+          PY
 
       - name: APK erstellen
         run: |
