@@ -131,7 +131,7 @@ jobs:
         if: always()
         run: rm -f "$RUNNER_TEMP/iptv-signing.p12"
   ios:
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
@@ -159,17 +159,25 @@ jobs:
           python3 prepare_platforms.py
           flutter pub get
           dart run flutter_launcher_icons
-      - name: iOS Build ohne Signatur prüfen
+      - name: iOS-IPA für SideStore vorbereiten
         if: vars.IPTV_IOS_PUBLISH != 'true'
         run: |
           cd "$PROJECT"
           flutter build ios --release --no-codesign --dart-define="IPTV_VERSION=$VERSION"
-          ditto -c -k --sequesterRsrc --keepParent build/ios/iphoneos/Runner.app "$RUNNER_TEMP/IPTV-iOS-unsigniert.zip"
+          APP="build/ios/iphoneos/Runner.app"
+          test -f "$APP/Info.plist"
+          EXECUTABLE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist")"
+          lipo -verify_arch arm64 "$APP/$EXECUTABLE"
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          ditto "$APP" "$RUNNER_TEMP/ipa/Payload/Runner.app"
+          (cd "$RUNNER_TEMP/ipa" && /usr/bin/zip -qry "$RUNNER_TEMP/IPTV-iOS.ipa" Payload)
+          unzip -tq "$RUNNER_TEMP/IPTV-iOS.ipa"
       - uses: actions/upload-artifact@v4
         if: vars.IPTV_IOS_PUBLISH != 'true'
         with:
-          name: IPTV-iOS-unsigniert
-          path: ${{ runner.temp }}/IPTV-iOS-unsigniert.zip
+          name: IPTV-iOS-SideStore
+          path: ${{ runner.temp }}/IPTV-iOS.ipa
+          if-no-files-found: error
       - name: iOS signieren und IPA erstellen
         if: vars.IPTV_IOS_PUBLISH == 'true'
         env:
@@ -225,7 +233,7 @@ jobs:
   publish:
     needs: [android, ios]
     if: github.ref_name == github.event.repository.default_branch && (vars.IPTV_AUTO_PUBLISH == 'true' || inputs.publish == true)
-    runs-on: macos-latest
+    runs-on: ${{ vars.IPTV_IOS_PUBLISH == 'true' && 'macos-26-intel' || 'ubuntu-latest' }}
     permissions:
       contents: write
     steps:
@@ -254,6 +262,11 @@ jobs:
           assert json.load(open('release/update.json'))['versionCode'] > json.load(open('previous/update.json'))['versionCode'], 'Versionscode muss steigen'
           PY
           fi
+      - uses: actions/download-artifact@v4
+        if: vars.IPTV_IOS_PUBLISH != 'true'
+        with:
+          name: IPTV-iOS-SideStore
+          path: side-store
       - uses: actions/download-artifact@v4
         if: vars.IPTV_IOS_PUBLISH == 'true'
         with:
@@ -285,5 +298,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$TAG" release/app-debug.apk release/update.json --draft --target "$GITHUB_SHA" --title "IPTV $TAG" --notes "Gemeinsame IPTV-Version für Fire TV und Android; iOS über TestFlight, sofern eingerichtet."
+          set -euo pipefail
+          assets=(release/app-debug.apk release/update.json)
+          if [ -f side-store/IPTV-iOS.ipa ]; then
+            assets+=(side-store/IPTV-iOS.ipa)
+          fi
+          gh release create "$TAG" "${assets[@]}" --draft --target "$GITHUB_SHA" --title "IPTV $TAG" --notes "Gemeinsame IPTV-Version für Fire TV und Android; iOS-IPA für SideStore oder TestFlight, sofern eingerichtet. Die SideStore-IPA benötigt persönliche Signierung."
           gh release edit "$TAG" --draft=false --latest
