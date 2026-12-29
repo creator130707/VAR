@@ -1,4 +1,5 @@
 name: IPTV – ein Update für alle Geräte
+
 on:
   push:
     branches: [main, master]
@@ -16,27 +17,34 @@ on:
         description: 'Geprüfte Version veröffentlichen'
         type: boolean
         default: false
+
 permissions:
   contents: read
+
 concurrency:
   group: iptv-universal-${{ github.ref }}
   cancel-in-progress: false
+
 jobs:
   android:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
-      - run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Vorhandenes Android SDK verwenden
+        run: $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-36" "build-tools;36.0.0"
+
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.50.4'
           channel: stable
           cache: true
+
       - name: Gemeinsames Projekt vorbereiten
         shell: bash
         run: |
@@ -61,6 +69,7 @@ jobs:
           dart run flutter_launcher_icons
           flutter analyze --no-fatal-warnings --no-fatal-infos
           flutter test
+
       - name: Vorhandenen Android-Signaturschlüssel verwenden
         env:
           IPTV_SIGNING_JSON: ${{ secrets.IPTV_SIGNING_JSON }}
@@ -81,6 +90,7 @@ jobs:
           with open(os.environ["GITHUB_ENV"], "a") as f:
               f.write(f"IPTV_KEYSTORE_PATH={path}\nIPTV_STORE_PASSWORD={password}\nIPTV_KEY_ALIAS={alias}\nIPTV_KEY_PASSWORD={password}\n")
           PY
+
       - name: Gemeinsame APK bauen und prüfen
         shell: bash
         run: |
@@ -102,22 +112,27 @@ jobs:
               for block in iter(lambda: f.read(1024*1024),b""): h.update(block)
           (p/"update.json").write_text(json.dumps({"versionName":os.environ["VERSION"],"versionCode":int(os.environ["VERSION_CODE"]),"package":"de.varplayer.tv","asset":"app-debug.apk","sha256":h.hexdigest()}))
           PY
+
       - uses: actions/upload-artifact@v4
         with:
           name: IPTV-Android-FireTV
           path: ${{ runner.temp }}/release/
+
       - name: Signaturschlüssel entfernen
         if: always()
         run: rm -f "$RUNNER_TEMP/iptv-signing.p12"
+
   ios:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.50.4'
           channel: stable
           cache: true
+
       - name: Gemeinsames Projekt vorbereiten
         shell: bash
         run: |
@@ -138,17 +153,20 @@ jobs:
           python3 prepare_platforms.py
           flutter pub get
           dart run flutter_launcher_icons
+
       - name: iOS Build ohne Signatur prüfen
         if: vars.IPTV_IOS_PUBLISH != 'true'
         run: |
           cd "$PROJECT"
           flutter build ios --release --no-codesign --dart-define="IPTV_VERSION=$VERSION"
           ditto -c -k --sequesterRsrc --keepParent build/ios/iphoneos/Runner.app "$RUNNER_TEMP/IPTV-iOS-unsigniert.zip"
+
       - uses: actions/upload-artifact@v4
         if: vars.IPTV_IOS_PUBLISH != 'true'
         with:
           name: IPTV-iOS-unsigniert
           path: ${{ runner.temp }}/IPTV-iOS-unsigniert.zip
+
       - name: iOS signieren und IPA erstellen
         if: vars.IPTV_IOS_PUBLISH == 'true'
         env:
@@ -191,16 +209,19 @@ jobs:
           export IOS_PROFILE_NAME="$(/usr/libexec/PlistBuddy -c 'Print :Name' "$RUNNER_TEMP/iptv-profile.plist")"
           ruby -rxcodeproj -e 'p=Xcodeproj::Project.open("ios/Runner.xcodeproj"); p.targets.select{|t| t.name=="Runner"}.each{|t| t.build_configurations.each{|c| c.build_settings.merge!({"CODE_SIGN_STYLE"=>"Manual","DEVELOPMENT_TEAM"=>ENV.fetch("IOS_TEAM"),"PROVISIONING_PROFILE_SPECIFIER"=>ENV.fetch("IOS_PROFILE_NAME"),"CODE_SIGN_IDENTITY"=>"Apple Distribution"})}}; p.save'
           flutter build ipa --release --export-options-plist="$RUNNER_TEMP/ExportOptions.plist" --dart-define="IPTV_VERSION=$VERSION"
+
       - uses: actions/upload-artifact@v4
         if: vars.IPTV_IOS_PUBLISH == 'true'
         with:
           name: IPTV-iOS-signiert
           path: ${{ env.PROJECT }}/build/ios/ipa/*.ipa
+
       - name: Temporäre Apple-Signaturdateien entfernen
         if: always()
         run: |
           security delete-keychain "$RUNNER_TEMP/iptv.keychain-db" 2>/dev/null || true
           rm -f "$RUNNER_TEMP/iptv.p12" "$RUNNER_TEMP/iptv.mobileprovision" "$RUNNER_TEMP/iptv-profile.plist"
+
   publish:
     needs: [android, ios]
     if: github.ref_name == github.event.repository.default_branch && (vars.IPTV_AUTO_PUBLISH == 'true' || inputs.publish == true)
@@ -209,10 +230,12 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           name: IPTV-Android-FireTV
           path: release
+
       - name: Release prüfen
         env:
           GH_TOKEN: ${{ github.token }}
@@ -226,18 +249,19 @@ jobs:
             exit 1
           fi
           echo "TAG=$tag" >> "$GITHUB_ENV"
-          # Never publish a lower version over a newer release.
           if gh release download --pattern update.json --dir previous > /dev/null 2>&1; then
             python3 - <<'PY'
           import json
           assert json.load(open('release/update.json'))['versionCode'] > json.load(open('previous/update.json'))['versionCode'], 'Versionscode muss steigen'
           PY
           fi
+
       - uses: actions/download-artifact@v4
         if: vars.IPTV_IOS_PUBLISH == 'true'
         with:
           name: IPTV-iOS-signiert
           path: apple
+
       - name: Apple TestFlight hochladen
         if: vars.IPTV_IOS_PUBLISH == 'true'
         env:
@@ -260,6 +284,7 @@ jobs:
           ipa="$(find apple -name '*.ipa' -print -quit)"
           test -n "$ipa"
           xcrun altool --upload-app --type ios --file "$ipa" --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER"
+
       - name: Neues Update mit geprüfter APK veröffentlichen
         env:
           GH_TOKEN: ${{ github.token }}
