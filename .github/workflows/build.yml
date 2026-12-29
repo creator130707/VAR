@@ -60,6 +60,24 @@ jobs:
               f.write(f'PROJECT_DIR={out}\nVERSION={version}\nVERSION_CODE={code}\n')
           print('Baue Fire TV',version,'Versionscode',code)
           PYZIP
+      - name: Fire-TV-Kompatibilitätsprüfung anpassen
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PYLINT'
+          import os,pathlib,re
+          p=pathlib.Path(os.environ['PROJECT_DIR'])/'app/build.gradle.kts'
+          text=p.read_text()
+          target=re.search(r'targetSdk\s*=\s*([0-9]+)',text)
+          if target and int(target.group(1))<33 and 'ExpiredTargetSdkVersion' not in text:
+              # Retain the existing Fire OS target SDK. This app is not released via Google Play.
+              # Downgrade only the Play Store target-policy lint error to a warning.
+              old='android {'
+              assert text.count(old)==1, 'Android-Gradle-Block nicht eindeutig'
+              text=text.replace(old,old+'\n    lint {\n        warning += "ExpiredTargetSdkVersion"\n    }',1)
+              p.write_text(text)
+          print('Fire-TV-Target unverändert; übrige Lint-Prüfungen bleiben aktiv.')
+          PYLINT
       - name: Vorhandenen Android-Signaturschlüssel verwenden
         env:
           IPTV_SIGNING_JSON: ${{ secrets.IPTV_SIGNING_JSON }}
